@@ -336,11 +336,9 @@ export const translations = {
     deptsSelected: '{n} departments selected',
     goToTeam: 'Set up your team',
     startTime: 'Start time',
-    siEntry: 'Entry',
     addComment: 'Add a comment',
     editComment: 'Edit comment',
     commentPlaceholder: 'e.g. training, leaves early…',
-    siExit: 'Exit',
     endTime: 'End time',
 
     // Worker groups
@@ -734,11 +732,9 @@ export const translations = {
     deptsSelected: '{n} מחלקות נבחרו',
     goToTeam: 'הגדרת הצוות',
     startTime: 'שעת התחלה',
-    siEntry: 'כניסה',
     addComment: 'הוסף הערה',
     editComment: 'ערוך הערה',
     commentPlaceholder: 'למשל: חפיפה, יוצא מוקדם…',
-    siExit: 'יציאה',
     endTime: 'שעת סיום',
 
     // Worker groups

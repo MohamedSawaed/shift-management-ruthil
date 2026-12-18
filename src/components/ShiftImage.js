@@ -58,7 +58,6 @@ export default function ShiftImage({ shift, dayShifts, departments, workers, get
       sections: shifts.map((sh) => ({ shift: sh, label: labelForShift(t, sh.name), tone: shiftMeta(sh.name).tone, hours: shiftTimes[sh.name] || {} })),
       dayLine: dayName,
       dateTitle: new Intl.DateTimeFormat(rtl ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(dateObj),
-      labels: { entry: t('siEntry'), exit: t('siExit') },
     }).then((blob) => {
       if (cancelled || !blob) return;
       url = URL.createObjectURL(blob);

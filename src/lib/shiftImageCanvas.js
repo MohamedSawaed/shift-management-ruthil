@@ -1,8 +1,8 @@
 // Draws the shareable shift image straight onto a <canvas> (no DOM
 // screenshot), so it's crisp and identical on every device.
 //
-// Layout, top to bottom: a white header with the date, the shift and its
-// entry / exit times; then the departments as white cards.
+// Layout, top to bottom: a white header with the date and the shift; then
+// the departments as white cards.
 // Cards sit two per row, each placed in the shorter column (masonry) so the
 // picture stays compact; a lone department, or a big one, gets the full width
 // with its people in two columns. Every person shows their entry–exit time
@@ -21,13 +21,12 @@ const GAP = 24; // between cards
 const PAD = 30; // inside cards
 const BIG_DEPT = 9; // more people than this → full-width card
 
-// Only white, black, blue, green and red. Lines and quieter text are black
-// at lower strength. Blue is the accent; entry is green, exit red, and a
-// person's own (changed) hours are red so they stand out.
+// Only white, black, blue and red. Lines and quieter text are black
+// at lower strength. Blue is the accent, and a person's own (changed) hours
+// are red so they stand out.
 const WHITE = '#ffffff';
 const BLACK = '#0a0a0a';
 const BLUE = '#1d4ed8';
-const GREEN = '#15803d';
 const RED = '#dc2626';
 const PAGE = WHITE;
 const CARD = WHITE;
@@ -131,10 +130,9 @@ function deptsOf(shift, { departments, workers, roles, getDeptLabel, hours }) {
 /**
  * @param sections   [{ shift, label, tone, hours: { start, end } }]
  * @param dateTitle  e.g. "18 December 2026";  dayLine e.g. "Friday"
- * @param labels     { entry, exit }
  * @returns {Promise<Blob>} PNG
  */
-export async function renderShareImage({ sections, departments, workers, roles, getDeptLabel, dateTitle, dayLine, labels, rtl }) {
+export async function renderShareImage({ sections, departments, workers, roles, getDeptLabel, dateTitle, dayLine, rtl }) {
   const head = rtl ? '"Heebo", "Plus Jakarta Sans", sans-serif' : '"Plus Jakarta Sans", "Heebo", sans-serif';
   const body = rtl ? '"Heebo", "Inter", sans-serif' : '"Inter", "Heebo", sans-serif';
   await loadFonts(['Heebo', 'Plus Jakarta Sans', 'Inter']);
@@ -151,8 +149,6 @@ export async function renderShareImage({ sections, departments, workers, roles, 
     day: `700 24px ${body}`,
     date: `800 70px ${head}`,
     shift: `800 44px ${head}`,
-    tLabel: `700 17px ${body}`,
-    time: `800 42px ${body}`,
     secShift: `800 34px ${head}`,
     secTime: `600 28px ${body}`,
     dept: `800 32px ${head}`,
@@ -235,25 +231,12 @@ export async function renderShareImage({ sections, departments, workers, roles, 
       ctx.fillRect(X(M + HP, CW - HP * 2), hy, CW - HP * 2, 2);
       hy += 2;
       // Shift chip: icon + name
-      const { start, end } = sec.hours || {};
-      const timesW = start && end ? measure(start, F.time) + measure(end, F.time) + 60 : 0;
-      const nameMax = CW - HP * 2 - timesW - 24 - 40 - 14 - 30 - 24;
+      const nameMax = CW - HP * 2 - 24 - 40 - 14 - 30;
       const nameW = Math.min(measure(sec.label, F.shift), nameMax);
       const chipW = 24 + 40 + 14 + nameW + 30;
       box(M + HP, hy + 26, chipW, 72, 36, PAL.soft);
       icon(sec.tone, M + HP + 24, hy + 42, 40, BLUE, 2.4);
       text(sec.label, M + HP + 24 + 40 + 14, hy + 77, { font: F.shift, color: BLUE, max: nameMax });
-      if (start && end) {
-        const exitEnd = M + CW - HP;
-        const entryEnd = exitEnd - measure(end, F.time) - 60;
-        [[labels.entry, start, entryEnd, GREEN], [labels.exit, end, exitEnd, RED]].forEach(([lab, val, at, color]) => {
-          text(caps(lab), at, hy + 44, { font: F.tLabel, color, side: 'end', ls: rtl ? 0 : 3 });
-          text(val, at, hy + 90, { font: F.time, color, side: 'end', ltr: true });
-        });
-        // A short dash between entry and exit.
-        ctx.fillStyle = INK2;
-        ctx.fillRect(X(entryEnd + 22, 16), hy + 76, 16, 3);
-      }
     }
     y += HH + 28;
 
