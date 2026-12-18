@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useLang } from '../i18n/LangContext';
 import { useApp } from '../context/AppContext';
-import { SHIFT_TYPES, shiftLabel as labelForShift } from '../lib/shiftTypes';
+import { SHIFT_TYPES, shiftMeta, shiftLabel as labelForShift } from '../lib/shiftTypes';
 import { renderShareImage } from '../lib/shiftImageCanvas';
 import { X, Share2, Copy, Download, Loader2, MoreHorizontal } from 'lucide-react';
 import './ShiftImage.css';
@@ -56,7 +56,8 @@ export default function ShiftImage({ shift, dayShifts, departments, workers, get
     renderShareImage({
       departments, workers, roles, getDeptLabel, rtl,
       appName: t('appName'),
-      sections: shifts.map((sh) => ({ shift: sh, label: labelForShift(t, sh.name), hours: shiftTimes[sh.name] || {} })),
+      sections: shifts.map((sh) => ({ shift: sh, label: labelForShift(t, sh.name), tone: shiftMeta(sh.name).tone, hours: shiftTimes[sh.name] || {} })),
+      heroTone: 'day',
       dayLine: dayName,
       dateTitle: new Intl.DateTimeFormat(rtl ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(dateObj),
       labels: { entry: t('siEntry'), exit: t('siExit') },
