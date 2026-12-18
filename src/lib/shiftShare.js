@@ -44,7 +44,7 @@ export function formatShiftText(shift, { departments, workers, roles }) {
       const assigned = da[role.id] || [];
       const gap = deptGaps[role.id] || 0;
       if (assigned.length === 0 && gap === 0) continue;
-      msg += `   ▸ *${role.name}:* ${sortByName(workers, assigned).map(workerName).join(', ')}`;
+      msg += `   ▸ *${role.name}:* ${sortByName(workers, assigned).map((id) => { const note = (shift.workerNotes || {})[`${deptId}::${id}`]; return note ? `${workerName(id)} (${note})` : workerName(id); }).join(', ')}`;
       if (gap > 0) msg += ` ⚠️ _+${gap} needed_`;
       msg += '\n';
     }

@@ -5,8 +5,9 @@ import { useLang } from '../i18n/LangContext';
 import { SHIFT_TYPES, shiftMeta, shiftLabel as labelForShift, countGaps, localDateISO, shiftInterval, addDays, weekDatesOf } from '../lib/shiftTypes';
 import Avatar from '../components/Avatar';
 import SeatBoard from '../components/SeatBoard';
-import { expandWorkers, workerName as nameOf, sortByName } from '../lib/workers';
-import { Save, AlertTriangle, Undo2, Pencil, Image, CheckCircle2, ArrowLeft, ArrowRight, Check, RotateCcw, X, Users, Building2 } from 'lucide-react';
+import DayPlan from '../components/DayPlan';
+import { expandWorkers, workerName as nameOf, sortByName, planFor } from '../lib/workers';
+import { Save, AlertTriangle, Undo2, Pencil, Image, CheckCircle2, ArrowLeft, ArrowRight, Check, RotateCcw, X, Users, Building2, MessageSquarePlus } from 'lucide-react';
 import ShiftImage from '../components/ShiftImage';
 
 export default function Shifts() {
@@ -38,6 +39,8 @@ export default function Shifts() {
   const [shareShift, setShareShift] = useState(null);
   const [selectedSwapWorker, setSelectedSwapWorker] = useState(null);
   const [workerTimeOverrides, setWorkerTimeOverrides] = useState({}); // { "deptId::workerId": { start, end } }
+  const [workerNotes, setWorkerNotes] = useState({}); // { "deptId::workerId": "comment" }
+  const [editingNote, setEditingNote] = useState(null); // "deptId::workerId"
 
   const roles = useMemo(() => [...state.roles].sort((a, b) => a.priority - b.priority), [state.roles]);
   // Individual people, with worker groups expanded into their numbered members.
@@ -120,9 +123,10 @@ export default function Shifts() {
   }, [state.shifts, state.shiftTimes, date, shiftName]);
   const busyWorkerIds = useMemo(() => new Set(busyInfo.keys()), [busyInfo]);
 
-  // Workers available for this date+shift and relevant to selected depts
-  // Excludes workers already assigned to another shift on the same date
-  const relevantWorkers = useMemo(() => {
+  // Everyone who could work this shift in the chosen departments — free,
+  // not on an overlapping saved shift — whatever today's plan says. This is
+  // the "Who's working today" list.
+  const rosterPeople = useMemo(() => {
     const parentIds = new Set();
     for (const dId of selectedDepts) {
       const dept = state.departments.find((d) => d.id === dId);
@@ -138,6 +142,14 @@ export default function Shifts() {
       return (w.assignments || []).some((a) => relevantDeptIds.has(a.deptId));
     });
   }, [units, state.departments, selectedDepts, date, shiftName, busyWorkerIds]);
+
+  // …minus the people marked for another shift or off that day.
+  const relevantWorkers = useMemo(() => rosterPeople.filter((w) => {
+    const p = planFor(w, date);
+    return !p || p === shiftName;
+  }), [rosterPeople, date, shiftName]);
+  // People marked for this very shift: seated before anyone else.
+  const plannedHere = useMemo(() => new Set(relevantWorkers.filter((w) => planFor(w, date) === shiftName).map((w) => w.id)), [relevantWorkers, date, shiftName]);
 
   // People who would be listed but are on an overlapping shift — said out
   // loud in the Workers step instead of silently disappearing.
@@ -220,10 +232,10 @@ export default function Shifts() {
   // Fill every empty seat: keeps who's already seated, tries several fair
   // arrangements and keeps the one that fills most, preferring people with
   // fewer shifts this week.
-  const fillRest = useCallback((from) => {
-    const base = pruneSeats(from);
+  const fillPass = useCallback((base, candidates) => {
     const taken = new Set(seatedIds(base));
-    const pool = relevantWorkers.filter((w) => !taken.has(w.id)).map((w) => w.id);
+    const pool = candidates.filter((w) => !taken.has(w.id)).map((w) => w.id);
+    if (pool.length === 0) return base;
     const reduced = activeDepts.map((d) => ({
       ...d,
       requirements: Object.fromEntries(roles.map((r) => [r.id, Math.max(0, ((d.requirements || {})[r.id] || 0) - ((base[d.id] || {})[r.id] || []).length)])),
@@ -245,7 +257,26 @@ export default function Shifts() {
       }
     }
     return next;
-  }, [pruneSeats, relevantWorkers, activeDepts, roles, units, state.departments, weekCounts]);
+  }, [activeDepts, roles, units, state.departments, weekCounts]);
+
+  // People marked for this shift go in first, then everyone else.
+  const fillRest = useCallback((from) => {
+    const base = pruneSeats(from);
+    const first = fillPass(base, relevantWorkers.filter((w) => plannedHere.has(w.id)));
+    return fillPass(first, relevantWorkers);
+  }, [pruneSeats, fillPass, relevantWorkers, plannedHere]);
+
+  // Mark someone for another shift / off (they leave the board) or free again.
+  const setDayPlan = (unitId, value) => {
+    dispatch({ type: 'SET_DAY_PLAN', payload: { unitId, date, value } });
+    if (value && value !== shiftName && seatedIds(seats).includes(unitId)) {
+      const next = JSON.parse(JSON.stringify(seats));
+      for (const dId of Object.keys(next)) {
+        for (const rId of Object.keys(next[dId] || {})) next[dId][rId] = next[dId][rId].filter((id) => id !== unitId);
+      }
+      updateSeats(next);
+    }
+  };
 
   const generate = () => {
     if (selectedDepts.length === 0) return;
@@ -266,6 +297,8 @@ export default function Shifts() {
     setHistory([]);
     setSelectedSwapWorker(null);
     setWorkerTimeOverrides({});
+    setWorkerNotes({});
+    setEditingNote(null);
     // Initialize name overrides with current labels
     const overrides = {};
     allDepts.filter((d) => selectedDepts.includes(d.id)).forEach((d) => {
@@ -424,13 +457,16 @@ export default function Shifts() {
     return state.shifts.find((s) => s.date === date && s.name === shiftName);
   }, [state.shifts, date, shiftName]);
 
+  // Only comments with text, trimmed.
+  const cleanNotes = (notes) => Object.fromEntries(Object.entries(notes).map(([k, v]) => [k, String(v || '').trim()]).filter(([, v]) => v));
+
   const save = () => {
     if (!result) return;
     // If a shift already exists for this date+type, update it instead of creating new
     if (existingShiftForSlot) {
-      dispatch({ type: 'UPDATE_SHIFT', payload: { id: existingShiftForSlot.id, assignments: result.assignments, gaps: result.gaps, deptNames: deptNameOverrides, workerTimes: workerTimeOverrides } });
+      dispatch({ type: 'UPDATE_SHIFT', payload: { id: existingShiftForSlot.id, assignments: result.assignments, gaps: result.gaps, deptNames: deptNameOverrides, workerTimes: workerTimeOverrides, workerNotes: cleanNotes(workerNotes) } });
     } else {
-      dispatch({ type: 'ADD_SHIFT', payload: { date, name: shiftName, assignments: result.assignments, gaps: result.gaps, deptNames: deptNameOverrides, workerTimes: workerTimeOverrides } });
+      dispatch({ type: 'ADD_SHIFT', payload: { date, name: shiftName, assignments: result.assignments, gaps: result.gaps, deptNames: deptNameOverrides, workerTimes: workerTimeOverrides, workerNotes: cleanNotes(workerNotes) } });
     }
     // Back to the schedule, which confirms the save and jumps to that week.
     navigate('/', { state: { toast: existingShiftForSlot ? 'updated' : 'saved', date } });
@@ -469,6 +505,7 @@ export default function Shifts() {
     setResult({ assignments: JSON.parse(JSON.stringify(sh.assignments || {})), gaps: JSON.parse(JSON.stringify(sh.gaps || {})), unassigned: [] });
     setDeptNameOverrides(sh.deptNames || {});
     setWorkerTimeOverrides(sh.workerTimes || {});
+    setWorkerNotes(sh.workerNotes || {});
     setStep(4);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -661,6 +698,10 @@ export default function Shifts() {
                 </div>
               )}
 
+              {rosterPeople.length > 0 && (
+                <DayPlan people={rosterPeople} date={date} shiftName={shiftName} dateLabel={`${shiftLabel(shiftName)} · ${fmtDate(date)}`} onSet={setDayPlan} />
+              )}
+
               {relevantWorkers.length === 0 ? (
                 <div className="empty-state"><p>{t('noWorkersAvailable')} {shiftLabel(shiftName)} {t('on')} {fmtDate(date)}</p></div>
               ) : (
@@ -694,7 +735,7 @@ export default function Shifts() {
                   )}
                   <button className="btn btn-sm btn-ghost" onClick={generate}><RotateCcw size={14} /> {t('regenerate')}</button>
                   <button className="btn btn-sm btn-whatsapp" onClick={() => {
-                    setShareShift({ date, name: shiftName, assignments: result.assignments, gaps: result.gaps, deptNames: deptNameOverrides, workerTimes: workerTimeOverrides });
+                    setShareShift({ date, name: shiftName, assignments: result.assignments, gaps: result.gaps, deptNames: deptNameOverrides, workerTimes: workerTimeOverrides, workerNotes: cleanNotes(workerNotes) });
                   }}><Image size={14} /> {t('shareAsImage')}</button>
                 </div>
               </div>
@@ -774,7 +815,7 @@ export default function Shifts() {
                                   <div
                                     key={wid}
                                     className={`dept-worker draggable-worker ${isSelected ? 'worker-selected' : ''} ${isSafeSwap ? 'worker-safe-swap' : ''} ${selectedSwapWorker && !isSelected && !isSafeSwap ? 'worker-dimmed' : ''}`}
-                                    draggable
+                                    draggable={editingNote !== key}
                                     onDragStart={() => handleDragStart(wid)}
                                     onClick={() => {
                                       if (isSafeSwap) performSwap(wid);
@@ -792,6 +833,30 @@ export default function Shifts() {
                                         <span>–</span>
                                         <input type="time" className="time-mini" aria-label={t('endTime')} value={end} onChange={(e) => setWorkerTimeOverrides((p) => ({ ...p, [key]: { start, end: e.target.value } }))} />
                                       </span>
+                                    )}
+                                    {editingNote !== key && !workerNotes[key] && (
+                                      <button type="button" className="note-add" onClick={(e) => { e.stopPropagation(); setEditingNote(key); }} title={t('addComment')} aria-label={`${t('addComment')} — ${getWorkerName(wid)}`}>
+                                        <MessageSquarePlus size={15} />
+                                      </button>
+                                    )}
+                                    {editingNote === key ? (
+                                      <input
+                                        className="note-input"
+                                        dir="auto"
+                                        autoFocus
+                                        maxLength={80}
+                                        placeholder={t('commentPlaceholder')}
+                                        aria-label={`${t('addComment')} — ${getWorkerName(wid)}`}
+                                        value={workerNotes[key] || ''}
+                                        onClick={(e) => e.stopPropagation()}
+                                        onChange={(e) => setWorkerNotes((p) => ({ ...p, [key]: e.target.value }))}
+                                        onBlur={() => setEditingNote(null)}
+                                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') setEditingNote(null); }}
+                                      />
+                                    ) : workerNotes[key] && workerNotes[key].trim() && (
+                                      <button type="button" className="note-text" dir="auto" onClick={(e) => { e.stopPropagation(); setEditingNote(key); }} title={t('editComment')}>
+                                        {workerNotes[key]}
+                                      </button>
                                     )}
                                   </div>
                                 );

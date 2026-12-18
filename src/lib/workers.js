@@ -49,3 +49,13 @@ export function sortByName(workers, ids) {
 export function headcount(workers) {
   return workers.reduce((n, w) => n + (w.isGroup ? groupSize(w) : 1), 0);
 }
+
+// Day plan: who is on which shift, or off, on a given date. Kept on the
+// worker record (groups keep one entry per member) as
+//   dayPlan: { "2026-12-18": { [unitId]: "Afternoon" | "off" } }
+// so it syncs with the worker. No entry = free for any shift that day.
+export const DAY_OFF = 'off';
+
+export function planFor(worker, date) {
+  return (((worker && worker.dayPlan) || {})[date] || {})[worker.id] || null;
+}

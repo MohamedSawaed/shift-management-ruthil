@@ -1,86 +1,22 @@
 // Draws the shareable shift image straight onto a <canvas> (no DOM
-// screenshot), so it's crisp and identical on every device. It uses the app's
-// own light design — same page color, white cards, shift colors, avatars —
-// and shows the shift, its date and hours, and each department with its
-// roles and the people in them, with their hours.
+// screenshot), so it's crisp and identical on every device.
+//
+// The look is a printed roster: black on white, no colors, no cards. From the
+// top: the date, then each shift with its entry and exit times, then its
+// departments with their roles and people: one person per row, their
+// comment beside the name and their entry–exit time at the end of the row.
 
 import { workerName, sortByName } from './workers';
 
 const W = 1080; // output width in px — WhatsApp-friendly
+const INK = '#000000';
+const INK2 = '#555555';
+const INK3 = '#8c8c8c';
+const RULE = '#d9d9d9';
+const PAPER = '#ffffff';
 
-// The app's light palette (App.css tokens).
-const APP = {
-  bg: '#f3f4f8',
-  surface: '#ffffff',
-  surface2: '#f8f9fc',
-  surface3: '#eef0f5',
-  border: '#e3e6ee',
-  text: '#12141f',
-  text2: '#4f566b',
-  text3: '#8a90a5',
-  primary: '#5b4ff5',
-};
-
-// Shift tones exactly as in the app (--morning, --morning-soft, …).
-const TONES = {
-  morning: { tone: '#d99400', soft: '#fff4d6', strong: '#8a5d00' },
-  afternoon: { tone: '#ea6a2b', soft: '#ffece2', strong: '#a5431a' },
-  night: { tone: '#3e63dd', soft: '#e8eeff', strong: '#2a45a8' },
-  friday: { tone: '#c2389d', soft: '#fbe7f5', strong: '#8d2571' },
-  day: { tone: '#5b4ff5', soft: '#eeedff', strong: '#3b30c4' },
-};
-
-// Icons as vector paths (lucide, 24×24) — drawn, so they look the same everywhere.
-const ICONS = {
-  morning: ['M12 2v8', 'm4.93 10.93 1.41 1.41', 'M2 18h2', 'M20 18h2', 'm19.07 10.93-1.41 1.41', 'M22 22H2', 'm8 6 4-4 4 4', 'M16 18a4 4 0 0 0-8 0'],
-  afternoon: ['M12 10V2', 'm4.93 10.93 1.41 1.41', 'M2 18h2', 'M20 18h2', 'm19.07 10.93-1.41 1.41', 'M22 22H2', 'm16 6-4 4-4-4', 'M16 18a4 4 0 0 0-8 0'],
-  night: ['M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z'],
-  friday: ['M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z'],
-  day: ['M8 2v4', 'M16 2v4', 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M3 10h18'],
-  brand: ['M8 2v4', 'M16 2v4', 'M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5', 'M3 10h5', 'M17.5 17.5 16 16.3V14', 'M22 16a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z'],
-  clock: ['M12 6v6l4 2', 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z'],
-  users: ['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M22 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75', 'M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z'],
-};
-
-function drawIcon(ctx, name, x, y, size, color, width = 2.2) {
-  const paths = ICONS[name] || ICONS.morning;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(size / 24, size / 24);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = width;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  for (const d of paths) ctx.stroke(new Path2D(d));
-  ctx.restore();
-}
-
-function hueFor(name) {
-  // Members of one group ("הודים 1", "הודים 2") share the group's color.
-  const base = name.replace(/\s+\d+$/, '');
-  let h = 0;
-  for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) % 360;
-  return h;
-}
-
-function initialsFor(name) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length > 1 && /^\d+$/.test(parts[parts.length - 1])) return parts[parts.length - 1];
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
-function roundRect(ctx, x, y, w, h, r) {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
+const M = 88; // page margin
+const CW = W - M * 2; // content width
 
 function ellipsize(ctx, text, maxWidth) {
   if (ctx.measureText(text).width <= maxWidth) return text;
@@ -92,12 +28,12 @@ function ellipsize(ctx, text, maxWidth) {
 async function loadFonts(families) {
   if (!document.fonts || !document.fonts.load) return;
   const specs = [];
-  for (const f of families) specs.push(`800 88px "${f}"`, `700 40px "${f}"`, `600 32px "${f}"`);
+  for (const f of families) specs.push(`800 88px "${f}"`, `700 40px "${f}"`, `600 32px "${f}"`, `400 32px "${f}"`);
   await Promise.all(specs.map((s) => document.fonts.load(s).catch(() => null)));
 }
 
 // Departments of a shift, in configured order, each with its roles (priority
-// order) and the people in each role with their hours.
+// order) and the people in each role, with their hours and comment.
 function deptsOf(shift, { departments, workers, roles, getDeptLabel, hours }) {
   const sortedRoles = [...roles].sort((a, b) => a.priority - b.priority);
   return Object.keys(shift.assignments || {})
@@ -111,7 +47,8 @@ function deptsOf(shift, { departments, workers, roles, getDeptLabel, hours }) {
             const wt = (shift.workerTimes || {})[`${deptId}::${wid}`];
             const start = (wt && wt.start) || hours.start;
             const end = (wt && wt.end) || hours.end;
-            return { name: workerName(workers, wid), time: start && end ? `${start}–${end}` : '' };
+            const note = String((shift.workerNotes || {})[`${deptId}::${wid}`] || '').trim();
+            return { name: workerName(workers, wid), time: start && end ? `${start}–${end}` : '', note };
           }),
         }))
         .filter((r) => r.people.length > 0);
@@ -127,279 +64,165 @@ function deptsOf(shift, { departments, workers, roles, getDeptLabel, hours }) {
 }
 
 /**
- * @param sections [{ shift, label, tone, hours: { start, end } }]
+ * @param sections [{ shift, label, hours: { start, end } }]
+ * @param dateTitle  big date line, e.g. "18 December 2026"
+ * @param dayLine    small line above it, e.g. "Friday"
+ * @param labels     { entry, exit }
  * @returns {Promise<Blob>} PNG
  */
-export async function renderShareImage({ sections, departments, workers, roles, getDeptLabel, title, kicker, dateLine, heroTone, hoursLine, appName, rtl }) {
+export async function renderShareImage({ sections, departments, workers, roles, getDeptLabel, dateTitle, dayLine, labels, appName, rtl }) {
   const head = rtl ? '"Heebo", "Plus Jakarta Sans", sans-serif' : '"Plus Jakarta Sans", "Heebo", sans-serif';
   const body = rtl ? '"Heebo", "Inter", sans-serif' : '"Inter", "Heebo", sans-serif';
   await loadFonts(['Heebo', 'Plus Jakarta Sans', 'Inter']);
 
-  const hero = TONES[heroTone] || TONES.morning;
-  const withHeads = sections.length > 1;
   const secs = sections
-    .map((sec) => ({ ...sec, pal: TONES[sec.tone] || TONES.morning, depts: deptsOf(sec.shift, { departments, workers, roles, getDeptLabel, hours: sec.hours || {} }) }))
+    .map((sec) => ({ ...sec, depts: deptsOf(sec.shift, { departments, workers, roles, getDeptLabel, hours: sec.hours || {} }) }))
     .filter((sec) => sec.depts.length > 0);
 
-  // ── Layout constants ──
-  const X0 = 40;
-  const CW = W - X0 * 2; // card width
-  const PAD = 40; // inside cards
-  const COLS = 2;
-  const GAP = 14;
-  const CELL_W = (CW - PAD * 2 - GAP) / COLS;
-  const CELL_H = 100;
-  const ROLE_HEAD = 58;
-  const DEPT_HEAD = 76;
-  const CARD_GAP = 22;
-  const SEC_HEAD = 104;
-  const SEC_GAP = 34;
+  // Lay everything out as draw steps first, so the canvas can be made exactly
+  // as tall as the content.
+  const probe = document.createElement('canvas').getContext('2d');
+  const ops = [];
+  const X = (x, w = 0) => (rtl ? W - x - w : x); // mirror for Hebrew
+  const align = (side) => (rtl ? (side === 'left' ? 'right' : 'left') : side);
+  const spaced = (ctx, px) => { if ('letterSpacing' in ctx) ctx.letterSpacing = `${px}px`; };
+  const caps = (s) => (rtl ? s : s.toUpperCase());
 
-  const HERO_H = 10 + PAD + 64 + 36 + 112 + (hoursLine ? 24 + 64 : 0) + PAD;
-  const roleBlockH = (r) => ROLE_HEAD + Math.ceil(r.people.length / COLS) * (CELL_H + GAP) - GAP;
-  const deptH = (d) => PAD + DEPT_HEAD + 8 + d.roles.reduce((n, r) => n + roleBlockH(r) + 18, 0) - 18 + PAD;
-  const secH = (s) => (withHeads ? SEC_HEAD : 0) + s.depts.reduce((n, d) => n + deptH(d), 0) + CARD_GAP * Math.max(0, s.depts.length - 1);
-  const FOOT = 110;
-  const H = X0 + HERO_H + 32 + secs.reduce((n, s) => n + secH(s), 0) + SEC_GAP * Math.max(0, secs.length - 1) + FOOT;
+  const text = (str, x, y, { font, color = INK, side = 'left', ls = 0, ltr = false, max } = {}) => {
+    ops.push((ctx) => {
+      ctx.save();
+      ctx.font = font;
+      spaced(ctx, ls);
+      ctx.fillStyle = color;
+      ctx.textBaseline = 'alphabetic';
+      if (ltr) ctx.direction = 'ltr';
+      ctx.textAlign = align(side);
+      ctx.fillText(max ? ellipsize(ctx, str, max) : str, side === 'center' ? W / 2 : X(x), y);
+      ctx.restore();
+    });
+  };
+  const rule = (y, h = 2, color = INK, x = M, w = CW) => ops.push((ctx) => { ctx.fillStyle = color; ctx.fillRect(X(x, w), y, w, h); });
+  const measure = (str, font, ls = 0) => { probe.font = font; spaced(probe, ls); return probe.measureText(str).width; };
+
+  let y = M + 10;
+
+  // ── Date ──
+  const F_DAY = `600 28px ${body}`;
+  const F_DATE = `800 76px ${head}`;
+  text(caps(dayLine), M, y + 28, { font: F_DAY, color: INK2, ls: rtl ? 0 : 6 });
+  y += 28 + 26;
+  let dateFont = F_DATE;
+  for (let s = 76; s > 48 && measure(dateTitle, dateFont) > CW; s -= 4) dateFont = `800 ${s}px ${head}`;
+  text(dateTitle, M, y + 70, { font: dateFont });
+  y += 70 + 44;
+  rule(y, 4);
+  y += 4;
+
+  // ── Shifts ──
+  const F_SHIFT = `800 52px ${head}`;
+  const F_TLABEL = `600 20px ${body}`;
+  const F_TIME = `700 40px ${body}`;
+  const F_DEPT = `800 30px ${head}`;
+  const F_COUNT = `600 24px ${body}`;
+  const F_ROLE = `600 21px ${body}`;
+  const F_NAME = `500 32px ${body}`;
+  const F_TIME_ROW = `500 28px ${body}`;
+  const F_NOTE = `italic 400 26px ${body}`;
+
+  // Split a comment into at most `max` lines of `width` px.
+  const wrap = (str, font, width, max = 2) => {
+    const words = str.split(/\s+/);
+    const lines = [];
+    let cur = '';
+    for (const w of words) {
+      const next = cur ? `${cur} ${w}` : w;
+      if (measure(next, font) <= width || !cur) cur = next;
+      else { lines.push(cur); cur = w; }
+    }
+    if (cur) lines.push(cur);
+    if (lines.length > max) lines.splice(max - 1, lines.length, lines.slice(max - 1).join(' '));
+    return lines;
+  };
+
+  secs.forEach((sec) => {
+    y += 64;
+    // Shift name, and entry / exit on the other side.
+    text(sec.label, M, y + 48, { font: F_SHIFT, max: CW * 0.5 });
+    const { start, end } = sec.hours || {};
+    if (start && end) {
+      const tw = Math.max(measure(start, F_TIME), measure(caps(labels.entry), F_TLABEL, 3));
+      const ew = Math.max(measure(end, F_TIME), measure(caps(labels.exit), F_TLABEL, 3));
+      const gap = 48;
+      const exitX = M + CW - ew;
+      const entryX = exitX - gap - tw;
+      [[labels.entry, start, entryX, tw], [labels.exit, end, exitX, ew]].forEach(([lab, val, x, w]) => {
+        // Right-align each pair inside its slot so the times line up.
+        text(caps(lab), x + w, y + 4, { font: F_TLABEL, color: INK3, side: 'right', ls: rtl ? 0 : 3 });
+        text(val, x + w, y + 50, { font: F_TIME, side: 'right', ltr: true });
+      });
+    }
+    y += 50 + 36;
+    rule(y, 2);
+
+    sec.depts.forEach((d) => {
+      y += 52;
+      text(caps(d.name), M, y + 30, { font: F_DEPT, ls: rtl ? 0 : 2, max: CW - 120 });
+      text(String(d.count), M + CW, y + 30, { font: F_COUNT, color: INK3, side: 'right' });
+      y += 30 + 22;
+      rule(y, 1, RULE);
+      y += 1;
+
+      d.roles.forEach((r) => {
+        y += 30;
+        text(caps(r.name), M, y + 21, { font: F_ROLE, color: INK3, ls: rtl ? 0 : 3 });
+        y += 21 + 14;
+        r.people.forEach((p, k) => {
+          if (k > 0) rule(y, 1, '#efefef', M + 22, CW - 22);
+          const rowY = y;
+          const NAME_X = M + 22;
+          const timeW = p.time ? measure(p.time, F_TIME_ROW) + 32 : 0;
+          const nameMax = CW - 22 - timeW;
+          const nameW = Math.min(measure(p.name, F_NAME), nameMax);
+          ops.push((ctx) => { ctx.fillStyle = INK; ctx.fillRect(X(M, 0) - (rtl ? 6 : 0), rowY + 25, 6, 6); });
+          text(p.name, NAME_X, rowY + 40, { font: F_NAME, max: nameMax });
+          if (p.time) text(p.time, M + CW, rowY + 40, { font: F_TIME_ROW, color: INK2, side: 'right', ltr: true });
+          let h = 60;
+          if (p.note) {
+            // Beside the name when it fits, otherwise on its own line(s) below.
+            const besideX = NAME_X + nameW + 20;
+            const besideW = M + CW - timeW - besideX;
+            if (measure(p.note, F_NOTE) <= besideW) {
+              text(p.note, besideX, rowY + 40, { font: F_NOTE, color: INK2 });
+            } else {
+              wrap(p.note, F_NOTE, CW - 22 - timeW).forEach((line, li) => {
+                text(line, NAME_X, rowY + 40 + 38 * (li + 1), { font: F_NOTE, color: INK2, max: CW - 22 - timeW });
+                h += 38;
+              });
+              h += 6;
+            }
+          }
+          y += h;
+        });
+      });
+    });
+    y += 12;
+  });
+
+  // ── Footer ──
+  y += 56;
+  rule(y, 1, RULE);
+  y += 1 + 48;
+  text(caps(appName), 0, y + 20, { font: `700 20px ${head}`, color: INK3, side: 'center', ls: rtl ? 0 : 6 });
+  const H = Math.ceil(y + 20 + M * 0.7);
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
   ctx.direction = rtl ? 'rtl' : 'ltr';
-  const X = (x, w = 0) => (rtl ? W - x - w : x); // mirror for Hebrew
-  const align = (side) => (rtl ? (side === 'left' ? 'right' : 'left') : side);
-
-  const card = (x, y, w, h, r = 36) => {
-    ctx.save();
-    ctx.shadowColor = 'rgba(16, 18, 35, 0.07)';
-    ctx.shadowBlur = 24;
-    ctx.shadowOffsetY = 6;
-    roundRect(ctx, x, y, w, h, r);
-    ctx.fillStyle = APP.surface;
-    ctx.fill();
-    ctx.restore();
-    roundRect(ctx, x, y, w, h, r);
-    ctx.strokeStyle = APP.border;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  };
-
-  // Page
-  ctx.fillStyle = APP.bg;
+  ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, W, H);
-
-  // ── Header card ──
-  let y = X0;
-  card(X0, y, CW, HERO_H, 40);
-  // Top accent in the shift's color, like the app's shift tiles.
-  ctx.save();
-  roundRect(ctx, X0, y, CW, HERO_H, 40);
-  ctx.clip();
-  ctx.fillStyle = hero.tone;
-  ctx.fillRect(X0, y, CW, 10);
-  ctx.restore();
-
-  let hy = y + 10 + PAD;
-  const hx = X0 + PAD;
-  // Brand row
-  roundRect(ctx, X(hx, 64), hy, 64, 64, 20);
-  const bg = ctx.createLinearGradient(hx, hy, hx + 64, hy + 64);
-  bg.addColorStop(0, '#7b6cff');
-  bg.addColorStop(0.45, '#5b4ff5');
-  bg.addColorStop(1, '#3e63dd');
-  ctx.fillStyle = bg;
-  ctx.fill();
-  drawIcon(ctx, 'brand', X(hx + 16, 32), hy + 16, 32, '#ffffff', 2.4);
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = align('left');
-  ctx.font = `800 32px ${head}`;
-  ctx.fillStyle = APP.text;
-  ctx.fillText(appName, X(hx + 64 + 18), hy + 33);
-  // Kicker on the opposite side
-  ctx.font = `700 26px ${body}`;
-  ctx.fillStyle = APP.text3;
-  ctx.textAlign = align('right');
-  ctx.fillText(kicker, X(X0 + CW - PAD), hy + 33);
-
-  hy += 64 + 36;
-  // Shift icon tile + title + date
-  roundRect(ctx, X(hx, 112), hy, 112, 112, 32);
-  ctx.fillStyle = hero.soft;
-  ctx.fill();
-  drawIcon(ctx, heroTone, X(hx + 28, 56), hy + 28, 56, hero.tone, 2.2);
-  const tx = hx + 112 + 32;
-  const titleMax = CW - PAD * 2 - 112 - 32;
-  let titleSize = 76;
-  ctx.font = `800 ${titleSize}px ${head}`;
-  while (ctx.measureText(title).width > titleMax && titleSize > 48) {
-    titleSize -= 4;
-    ctx.font = `800 ${titleSize}px ${head}`;
-  }
-  ctx.textAlign = align('left');
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = APP.text;
-  ctx.fillText(title, X(tx), hy + 62);
-  ctx.font = `600 34px ${body}`;
-  ctx.fillStyle = APP.text2;
-  ctx.fillText(ellipsize(ctx, dateLine, titleMax), X(tx), hy + 106);
-
-  if (hoursLine) {
-    hy += 112 + 24;
-    ctx.font = `700 32px ${body}`;
-    const hw = 24 + 30 + 14 + ctx.measureText(hoursLine).width + 28;
-    roundRect(ctx, X(hx, hw), hy, hw, 64, 32);
-    ctx.fillStyle = hero.soft;
-    ctx.fill();
-    drawIcon(ctx, 'clock', X(hx + 24, 30), hy + 17, 30, hero.strong, 2.4);
-    ctx.fillStyle = hero.strong;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = align('left');
-    ctx.fillText(hoursLine, X(hx + 24 + 30 + 14), hy + 33);
-  }
-
-  y = X0 + HERO_H + 32;
-
-  // ── Departments ──
-  const drawDept = (d, pal) => {
-    const h = deptH(d);
-    card(X0, y, CW, h, 36);
-    const ix = X0 + PAD;
-    let cy = y + PAD;
-
-    // Accent bar + name + headcount
-    roundRect(ctx, X(ix, 8), cy + 14, 8, DEPT_HEAD - 32, 4);
-    ctx.fillStyle = pal.tone;
-    ctx.fill();
-    ctx.font = `800 30px ${body}`;
-    const countText = String(d.count);
-    const pillW = 30 + 10 + ctx.measureText(countText).width + 40;
-    const pillX = X0 + CW - PAD - pillW;
-    roundRect(ctx, X(pillX, pillW), cy + 12, pillW, 52, 26);
-    ctx.fillStyle = APP.surface3;
-    ctx.fill();
-    drawIcon(ctx, 'users', X(pillX + 18, 28), cy + 24, 28, APP.text2, 2.2);
-    ctx.fillStyle = APP.text;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = align('left');
-    ctx.fillText(countText, X(pillX + 18 + 28 + 10), cy + 39);
-
-    ctx.font = `800 46px ${head}`;
-    ctx.fillStyle = APP.text;
-    ctx.fillText(ellipsize(ctx, d.name, CW - PAD * 2 - 30 - pillW - 20), X(ix + 26), cy + DEPT_HEAD / 2);
-    cy += DEPT_HEAD;
-    ctx.fillStyle = APP.border;
-    ctx.fillRect(X(ix, CW - PAD * 2), cy, CW - PAD * 2, 2);
-    cy += 8;
-
-    d.roles.forEach((r, ri) => {
-      if (ri > 0) cy += 18;
-      // Role label, like the app's role headings
-      ctx.font = `800 26px ${body}`;
-      ctx.fillStyle = pal.strong;
-      ctx.textAlign = align('left');
-      ctx.textBaseline = 'middle';
-      ctx.fillText(rtl ? r.name : r.name.toUpperCase(), X(ix), cy + ROLE_HEAD / 2 + 2);
-      ctx.font = `700 24px ${body}`;
-      ctx.fillStyle = APP.text3;
-      const rw = ctx.measureText(rtl ? r.name : r.name.toUpperCase()).width;
-      ctx.font = `800 26px ${body}`;
-      const labelW = ctx.measureText(rtl ? r.name : r.name.toUpperCase()).width;
-      ctx.font = `700 24px ${body}`;
-      ctx.fillText(`· ${r.people.length}`, X(ix + Math.max(rw, labelW) + 12), cy + ROLE_HEAD / 2 + 2);
-      cy += ROLE_HEAD;
-
-      r.people.forEach((p, k) => {
-        const col = k % COLS;
-        const row = Math.floor(k / COLS);
-        const cx = ix + col * (CELL_W + GAP);
-        const top = cy + row * (CELL_H + GAP);
-        roundRect(ctx, X(cx, CELL_W), top, CELL_W, CELL_H, 24);
-        ctx.fillStyle = APP.surface2;
-        ctx.fill();
-        ctx.strokeStyle = APP.border;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        const hue = hueFor(p.name);
-        const ax = cx + 22 + 30;
-        ctx.beginPath();
-        ctx.arc(X(ax), top + CELL_H / 2, 30, 0, Math.PI * 2);
-        ctx.fillStyle = `hsl(${hue}, 75%, 93%)`;
-        ctx.fill();
-        ctx.fillStyle = `hsl(${hue}, 55%, 33%)`;
-        ctx.font = `800 22px ${body}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(initialsFor(p.name), X(ax), top + CELL_H / 2 + 1);
-
-        const nx = cx + 22 + 60 + 18;
-        const maxW = CELL_W - (nx - cx) - 18;
-        ctx.textAlign = align('left');
-        ctx.font = `700 32px ${body}`;
-        ctx.fillStyle = APP.text;
-        ctx.fillText(ellipsize(ctx, p.name, maxW), X(nx), top + (p.time ? 36 : CELL_H / 2 + 1));
-        if (p.time) {
-          drawIcon(ctx, 'clock', X(nx, 22), top + 57, 22, APP.text3, 2.4);
-          ctx.font = `600 24px ${body}`;
-          ctx.fillStyle = APP.text2;
-          ctx.save();
-          ctx.direction = 'ltr';
-          ctx.textAlign = rtl ? 'right' : 'left';
-          ctx.fillText(p.time, X(nx + 30), top + 69);
-          ctx.restore();
-        }
-      });
-      cy += Math.ceil(r.people.length / COLS) * (CELL_H + GAP) - GAP;
-    });
-    y += h;
-  };
-
-  secs.forEach((sec, si) => {
-    if (si > 0) y += SEC_GAP;
-    if (withHeads) {
-      // Shift heading: a pill in the shift's colors (like the app's tone pills) + hours
-      ctx.font = `800 38px ${head}`;
-      const tw = ctx.measureText(sec.label).width;
-      const pw = 26 + 40 + 16 + tw + 34;
-      roundRect(ctx, X(X0, pw), y + 12, pw, 76, 38);
-      ctx.fillStyle = sec.pal.soft;
-      ctx.fill();
-      drawIcon(ctx, sec.tone, X(X0 + 26, 40), y + 30, 40, sec.pal.tone, 2.3);
-      ctx.fillStyle = sec.pal.strong;
-      ctx.textAlign = align('left');
-      ctx.textBaseline = 'middle';
-      ctx.fillText(sec.label, X(X0 + 26 + 40 + 16), y + 51);
-      if (sec.hours && sec.hours.start && sec.hours.end) {
-        ctx.font = `600 30px ${body}`;
-        ctx.fillStyle = APP.text2;
-        ctx.save();
-        ctx.direction = 'ltr';
-        ctx.textAlign = rtl ? 'right' : 'left';
-        ctx.fillText(`${sec.hours.start}–${sec.hours.end}`, X(X0 + pw + 22), y + 51);
-        ctx.restore();
-      }
-      y += SEC_HEAD;
-    }
-    sec.depts.forEach((d, di) => {
-      if (di > 0) y += CARD_GAP;
-      drawDept(d, sec.pal);
-    });
-  });
-
-  // ── Footer: small brand mark ──
-  const fy = H - FOOT / 2;
-  ctx.font = `700 24px ${head}`;
-  const ftw = ctx.measureText(appName).width;
-  const fw = 30 + 12 + ftw;
-  const fx = (W - fw) / 2;
-  roundRect(ctx, rtl ? fx + ftw + 12 : fx, fy - 15, 30, 30, 9);
-  ctx.fillStyle = APP.primary;
-  ctx.fill();
-  drawIcon(ctx, 'brand', (rtl ? fx + ftw + 12 : fx) + 6, fy - 9, 18, '#ffffff', 2.6);
-  ctx.fillStyle = APP.text3;
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.fillText(appName, rtl ? fx : fx + 42, fy + 1);
+  for (const op of ops) op(ctx);
 
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
 }

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useReducer, useEffect, useState, useRef, useCallback } from 'react';
 import { v4 as uuid } from 'uuid';
 import { isCloudEnabled, pullWorkspace, pushWorkspace, flushPushWorkspace } from '../lib/supabase';
+import { baseWorkerId } from '../lib/workers';
 
 // Every device works on ONE shared copy in the cloud — open the app on any
 // phone or computer and it's the same data, live, with no codes to enter.
@@ -227,6 +228,24 @@ function reducer(state, action) {
       }] };
     case 'UPDATE_WORKER':
       return { ...state, workers: state.workers.map((w) => w.id === action.payload.id ? { ...w, ...action.payload } : w) };
+    // Mark a person (or one group member) as on a given shift, or off, for
+    // one date; value null clears it. Dates older than 60 days are dropped.
+    case 'SET_DAY_PLAN': {
+      const { unitId, date, value } = action.payload;
+      const base = baseWorkerId(unitId);
+      const cutoff = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+      return {
+        ...state,
+        workers: state.workers.map((w) => {
+          if (w.id !== base) return w;
+          const plan = Object.fromEntries(Object.entries(w.dayPlan || {}).filter(([d]) => d >= cutoff));
+          const day = { ...(plan[date] || {}) };
+          if (value) day[unitId] = value; else delete day[unitId];
+          if (Object.keys(day).length) plan[date] = day; else delete plan[date];
+          return { ...w, dayPlan: plan };
+        }),
+      };
+    }
     case 'DELETE_WORKER':
       return { ...state, deletedIds: [...(state.deletedIds || []), action.payload], workers: state.workers.filter((w) => w.id !== action.payload) };
 
@@ -234,7 +253,7 @@ function reducer(state, action) {
       return { ...state, shiftTimes: { ...(state.shiftTimes || {}), ...action.payload } };
 
     case 'ADD_SHIFT':
-      return { ...state, shifts: [...state.shifts, { id: uuid(), date: action.payload.date, name: action.payload.name, assignments: action.payload.assignments, gaps: action.payload.gaps, deptNames: action.payload.deptNames || {}, workerTimes: action.payload.workerTimes || {}, createdAt: Date.now() }] };
+      return { ...state, shifts: [...state.shifts, { id: uuid(), date: action.payload.date, name: action.payload.name, assignments: action.payload.assignments, gaps: action.payload.gaps, deptNames: action.payload.deptNames || {}, workerTimes: action.payload.workerTimes || {}, workerNotes: action.payload.workerNotes || {}, createdAt: Date.now() }] };
     case 'UPDATE_SHIFT':
       return { ...state, shifts: state.shifts.map((s) => s.id === action.payload.id ? { ...s, ...action.payload } : s) };
     case 'DELETE_SHIFT':

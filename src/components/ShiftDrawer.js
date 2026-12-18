@@ -83,6 +83,7 @@ export default function ShiftDrawer({ shift, onClose, onShare, onCopy, onDelete 
                               <Avatar name={workerName(wid)} size="xs" />
                               <span dir="auto">{workerName(wid)}</span>
                               {custom && <span className="drawer-person-time" dir="ltr">{wt.start}–{wt.end}</span>}
+                              {(shift.workerNotes || {})[`${dept.id}::${wid}`] && <span className="drawer-person-note" dir="auto">· {shift.workerNotes[`${dept.id}::${wid}`]}</span>}
                             </span>
                           );
                         })}
