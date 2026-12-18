@@ -1,13 +1,13 @@
 // Draws the shareable shift image straight onto a <canvas> (no DOM
 // screenshot), so it's crisp and identical on every device.
 //
-// Layout, top to bottom: a header band in the shift's color with the date,
-// the shift and its entry / exit times; then the departments as white cards.
+// Layout, top to bottom: a white header with the date, the shift and its
+// entry / exit times; then the departments as white cards.
 // Cards sit two per row, each placed in the shorter column (masonry) so the
 // picture stays compact; a lone department, or a big one, gets the full width
 // with its people in two columns. Every person shows their entry–exit time
-// beside the name (filled in the shift color when it's their own hours) and
-// their comment underneath.
+// beside the name (in red when it's their own hours) and their comment
+// underneath.
 //
 // Everything is drawn twice: first on a 1×1 canvas to learn the height, then
 // for real on a canvas exactly that tall.
@@ -21,21 +21,22 @@ const GAP = 24; // between cards
 const PAD = 30; // inside cards
 const BIG_DEPT = 9; // more people than this → full-width card
 
-const PAGE = '#f4f5f8';
-const CARD = '#ffffff';
-const LINE = '#e7e9f0';
-const INK = '#151722';
-const INK2 = '#535a6e';
-
-// Shift tones as in the app (--morning, --morning-soft, …) plus a deep shade
-// for the header gradient.
-const TONES = {
-  morning: { tone: '#d99400', soft: '#fff4d6', strong: '#8a5d00', deep: '#6e4a00' },
-  afternoon: { tone: '#ea6a2b', soft: '#ffece2', strong: '#a5431a', deep: '#7f3112' },
-  night: { tone: '#3e63dd', soft: '#e8eeff', strong: '#2a45a8', deep: '#1d3180' },
-  friday: { tone: '#c2389d', soft: '#fbe7f5', strong: '#8d2571', deep: '#6b1b55' },
-  day: { tone: '#5b4ff5', soft: '#eeedff', strong: '#3b30c4', deep: '#2a2196' },
-};
+// Only white, black, blue, green and red. Lines and quieter text are black
+// at lower strength. Blue is the accent; entry is green, exit red, and a
+// person's own (changed) hours are red so they stand out.
+const WHITE = '#ffffff';
+const BLACK = '#0a0a0a';
+const BLUE = '#1d4ed8';
+const GREEN = '#15803d';
+const RED = '#dc2626';
+const PAGE = WHITE;
+const CARD = WHITE;
+const LINE = 'rgba(0, 0, 0, 0.12)';
+const INK = BLACK;
+const INK2 = 'rgba(0, 0, 0, 0.6)';
+const FAINT = 'rgba(0, 0, 0, 0.05)';
+const PAL = { tone: BLUE, soft: 'rgba(29, 78, 216, 0.09)', strong: BLUE };
+const OWN = { fill: 'rgba(220, 38, 38, 0.1)', text: RED };
 
 // Icons as vector paths (lucide, 24×24) — drawn, so they look the same everywhere.
 const ICONS = {
@@ -57,14 +58,6 @@ function drawIcon(ctx, name, x, y, size, color, width = 2.2) {
   ctx.lineJoin = 'round';
   for (const d of paths) ctx.stroke(new Path2D(d));
   ctx.restore();
-}
-
-function initialsFor(name) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length > 1 && /^\d+$/.test(parts[parts.length - 1])) return parts[parts.length - 1];
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -137,21 +130,19 @@ function deptsOf(shift, { departments, workers, roles, getDeptLabel, hours }) {
 
 /**
  * @param sections   [{ shift, label, tone, hours: { start, end } }]
- * @param heroTone   header color for a whole-day image ('day')
  * @param dateTitle  e.g. "18 December 2026";  dayLine e.g. "Friday"
  * @param labels     { entry, exit }
  * @returns {Promise<Blob>} PNG
  */
-export async function renderShareImage({ sections, departments, workers, roles, getDeptLabel, dateTitle, dayLine, labels, heroTone, appName, rtl }) {
+export async function renderShareImage({ sections, departments, workers, roles, getDeptLabel, dateTitle, dayLine, labels, rtl }) {
   const head = rtl ? '"Heebo", "Plus Jakarta Sans", sans-serif' : '"Plus Jakarta Sans", "Heebo", sans-serif';
   const body = rtl ? '"Heebo", "Inter", sans-serif' : '"Inter", "Heebo", sans-serif';
   await loadFonts(['Heebo', 'Plus Jakarta Sans', 'Inter']);
 
   const secs = sections
-    .map((sec) => ({ ...sec, pal: TONES[sec.tone] || TONES.morning, depts: deptsOf(sec.shift, { departments, workers, roles, getDeptLabel, hours: sec.hours || {} }) }))
+    .map((sec) => ({ ...sec, pal: PAL, depts: deptsOf(sec.shift, { departments, workers, roles, getDeptLabel, hours: sec.hours || {} }) }))
     .filter((sec) => sec.depts.length > 0);
   const single = secs.length === 1;
-  const hero = (single ? secs[0].pal : TONES[heroTone]) || TONES.day;
 
   const X = (x, w = 0) => (rtl ? W - x - w : x); // mirror for Hebrew
   const caps = (s) => (rtl ? s : s.toUpperCase());
@@ -159,7 +150,6 @@ export async function renderShareImage({ sections, departments, workers, roles, 
   const F = {
     day: `700 24px ${body}`,
     date: `800 70px ${head}`,
-    brand: `700 22px ${head}`,
     shift: `800 44px ${head}`,
     tLabel: `700 17px ${body}`,
     time: `800 42px ${body}`,
@@ -168,7 +158,6 @@ export async function renderShareImage({ sections, departments, workers, roles, 
     dept: `800 32px ${head}`,
     count: `800 22px ${body}`,
     role: `800 18px ${body}`,
-    initials: `800 16px ${body}`,
     name: `600 27px ${body}`,
     chip: `700 20px ${body}`,
     note: `italic 400 21px ${body}`,
@@ -220,41 +209,29 @@ export async function renderShareImage({ sections, departments, workers, roles, 
     ctx.fillStyle = PAGE;
     ctx.fillRect(0, 0, W, ctx.canvas.height);
 
-    // ── Header band ──
+    // ── Header (white) ──
     let y = M;
     const HP = 44;
     const HH = HP + 24 + 22 + 64 + (single ? 30 + 2 + 98 : 0) + HP;
-    ctx.save();
-    roundRect(ctx, M, y, CW, HH, 40);
-    const g = ctx.createLinearGradient(X(M), y, X(M + CW), y + HH);
-    g.addColorStop(0, hero.deep);
-    g.addColorStop(1, hero.tone);
-    ctx.fillStyle = g;
+    roundRect(ctx, M, y, CW, HH, 36);
+    ctx.fillStyle = WHITE;
     ctx.fill();
-    ctx.clip();
-    // Soft circles for depth.
-    ctx.fillStyle = 'rgba(255,255,255,0.07)';
-    ctx.beginPath();
-    ctx.arc(X(M + CW - 70), y + 30, 210, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(X(M + CW - 300), y + HH + 60, 150, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.strokeStyle = LINE;
+    ctx.lineWidth = 2;
+    ctx.stroke();
 
     let hy = y + HP;
-    text(caps(dayLine), M + HP, hy + 22, { font: F.day, color: 'rgba(255,255,255,0.8)', ls: rtl ? 0 : 5 });
-    text(caps(appName), M + CW - HP, hy + 22, { font: F.brand, color: 'rgba(255,255,255,0.6)', side: 'end', ls: rtl ? 0 : 4 });
+    text(caps(dayLine), M + HP, hy + 22, { font: F.day, color: BLUE, ls: rtl ? 0 : 5 });
     hy += 24 + 22;
     let dateFont = F.date;
     for (let s = 70; s > 44 && measure(dateTitle, dateFont) > CW - HP * 2; s -= 4) dateFont = `800 ${s}px ${head}`;
-    text(dateTitle, M + HP, hy + 58, { font: dateFont, color: '#ffffff' });
+    text(dateTitle, M + HP, hy + 58, { font: dateFont, color: INK });
     hy += 64;
 
     if (single) {
       const sec = secs[0];
       hy += 30;
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillStyle = LINE;
       ctx.fillRect(X(M + HP, CW - HP * 2), hy, CW - HP * 2, 2);
       hy += 2;
       // Shift chip: icon + name
@@ -263,18 +240,18 @@ export async function renderShareImage({ sections, departments, workers, roles, 
       const nameMax = CW - HP * 2 - timesW - 24 - 40 - 14 - 30 - 24;
       const nameW = Math.min(measure(sec.label, F.shift), nameMax);
       const chipW = 24 + 40 + 14 + nameW + 30;
-      box(M + HP, hy + 26, chipW, 72, 36, 'rgba(255,255,255,0.16)');
-      icon(sec.tone, M + HP + 24, hy + 42, 40, '#ffffff', 2.4);
-      text(sec.label, M + HP + 24 + 40 + 14, hy + 77, { font: F.shift, color: '#ffffff', max: nameMax });
+      box(M + HP, hy + 26, chipW, 72, 36, PAL.soft);
+      icon(sec.tone, M + HP + 24, hy + 42, 40, BLUE, 2.4);
+      text(sec.label, M + HP + 24 + 40 + 14, hy + 77, { font: F.shift, color: BLUE, max: nameMax });
       if (start && end) {
         const exitEnd = M + CW - HP;
         const entryEnd = exitEnd - measure(end, F.time) - 60;
-        [[labels.entry, start, entryEnd], [labels.exit, end, exitEnd]].forEach(([lab, val, at]) => {
-          text(caps(lab), at, hy + 44, { font: F.tLabel, color: 'rgba(255,255,255,0.72)', side: 'end', ls: rtl ? 0 : 3 });
-          text(val, at, hy + 90, { font: F.time, color: '#ffffff', side: 'end', ltr: true });
+        [[labels.entry, start, entryEnd, GREEN], [labels.exit, end, exitEnd, RED]].forEach(([lab, val, at, color]) => {
+          text(caps(lab), at, hy + 44, { font: F.tLabel, color, side: 'end', ls: rtl ? 0 : 3 });
+          text(val, at, hy + 90, { font: F.time, color, side: 'end', ltr: true });
         });
         // A short dash between entry and exit.
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.fillStyle = INK2;
         ctx.fillRect(X(entryEnd + 22, 16), hy + 76, 16, 3);
       }
     }
@@ -304,7 +281,7 @@ export async function renderShareImage({ sections, departments, workers, roles, 
           row.forEach((p, k) => {
             const cx = x + PAD + k * (colW + colGap);
             const chipW = p.time ? measure(p.time, F.chip) + 26 : 0;
-            const noteLines = p.note ? wrap(p.note, F.note, colW - 60) : [];
+            const noteLines = p.note ? wrap(p.note, F.note, colW) : [];
             rowH = Math.max(rowH, 58 + noteLines.length * 28 + (noteLines.length ? 6 : 0));
             items.push({ p, cx, y: rowY, chipW, noteLines });
           });
@@ -316,7 +293,7 @@ export async function renderShareImage({ sections, departments, workers, roles, 
 
       // Card, accent strip, header
       ctx.save();
-      ctx.shadowColor = 'rgba(20, 24, 45, 0.08)';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.06)';
       ctx.shadowBlur = 22;
       ctx.shadowOffsetY = 6;
       box(x, top, w, h, 28, CARD);
@@ -343,21 +320,15 @@ export async function renderShareImage({ sections, departments, workers, roles, 
           continue;
         }
         const { p, cx, y: ry, chipW, noteLines } = it;
-        const nameX = cx + 60;
-        // Initials
-        ctx.beginPath();
-        ctx.arc(X(cx + 23), ry + 27, 23, 0, Math.PI * 2);
-        ctx.fillStyle = pal.soft;
-        ctx.fill();
-        text(initialsFor(p.name), cx + 23, ry + 33, { font: F.initials, color: pal.strong, side: 'center' });
-        text(p.name, nameX, ry + 37, { font: F.name, max: colW - 60 - chipW - 12, auto: true });
+        const nameX = cx;
+        text(p.name, nameX, ry + 37, { font: F.name, max: colW - chipW - 12, auto: true });
         if (p.time) {
           const chipX = cx + colW - chipW;
-          box(chipX, ry + 10, chipW, 36, 18, p.own ? pal.tone : PAGE);
-          text(p.time, chipX + chipW / 2, ry + 35, { font: F.chip, color: p.own ? '#ffffff' : INK2, side: 'center', ltr: true });
+          box(chipX, ry + 10, chipW, 36, 18, p.own ? OWN.fill : FAINT);
+          text(p.time, chipX + chipW / 2, ry + 35, { font: F.chip, color: p.own ? OWN.text : INK2, side: 'center', ltr: true });
         }
         noteLines.forEach((line, li) => {
-          text(line, nameX, ry + 37 + 28 * (li + 1), { font: F.note, color: INK2, max: colW - 60, auto: true });
+          text(line, nameX, ry + 37 + 28 * (li + 1), { font: F.note, color: INK2, max: colW, auto: true });
         });
       }
       return h;

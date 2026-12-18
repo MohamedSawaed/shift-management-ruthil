@@ -55,9 +55,7 @@ export default function ShiftImage({ shift, dayShifts, departments, workers, get
     let url = null;
     renderShareImage({
       departments, workers, roles, getDeptLabel, rtl,
-      appName: t('appName'),
       sections: shifts.map((sh) => ({ shift: sh, label: labelForShift(t, sh.name), tone: shiftMeta(sh.name).tone, hours: shiftTimes[sh.name] || {} })),
-      heroTone: 'day',
       dayLine: dayName,
       dateTitle: new Intl.DateTimeFormat(rtl ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(dateObj),
       labels: { entry: t('siEntry'), exit: t('siExit') },
