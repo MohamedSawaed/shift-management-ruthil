@@ -61,7 +61,8 @@ export default function SeatBoard({ depts, roles, candidates, canFill, seats, on
     // Straight on to the next empty seat, starting after this one.
     const pos = allSeats.findIndex((s) => s.deptId === deptId && s.roleId === roleId && s.index === open.index);
     const order = [...allSeats.slice(pos + 1), ...allSeats.slice(0, pos + 1)];
-    const following = order.find((s) => !isFilled(next, s));
+    // An extra seat closes the chooser; a required one moves on to the next empty.
+    const following = open.extra ? null : order.find((s) => !isFilled(next, s));
     setOpen(following || null);
   };
 
@@ -126,7 +127,7 @@ export default function SeatBoard({ depts, roles, candidates, canFill, seats, on
     return {
       rows: rows.filter((r) => match(r.name)),
       elsewhere: elsewhere.filter((e) => match(e.w.name)).sort((a, b) => byFair(a.w, b.w)),
-      only: people > 0 && people <= emptyHere,
+      only: !open.extra && people > 0 && people <= emptyHere,
       any: able.length > 0,
       size: rows.length + elsewhere.length,
     };
@@ -206,6 +207,23 @@ export default function SeatBoard({ depts, roles, candidates, canFill, seats, on
                           </button>
                         );
                       })}
+                      {/* More people than the role needs */}
+                      {list.slice(n).map((wid, j) => {
+                        const i = n + j;
+                        const key = `${d.id}::${r.id}::${i}`;
+                        return (
+                          <button key={key} type="button" className={`seat is-filled is-extra ${flash === key ? 'is-flash' : ''}`} onClick={() => setOpen({ deptId: d.id, roleId: r.id, index: i, extra: true })}>
+                            <Avatar name={nameOf(wid)} size="sm" />
+                            <span className="seat-name" dir="auto">{nameOf(wid)}</span>
+                          </button>
+                        );
+                      })}
+                      {list.length >= n && (
+                        <button type="button" className="seat is-add-extra" onClick={() => setOpen({ deptId: d.id, roleId: r.id, index: list.length, extra: true })} aria-label={`${t('sbAddExtra')} — ${r.name}, ${deptLabel(d)}`}>
+                          <Plus size={16} />
+                          <span className="seat-name">{t('sbAddExtra')}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -222,7 +240,7 @@ export default function SeatBoard({ depts, roles, candidates, canFill, seats, on
             <span className="sb-grab" aria-hidden="true" />
             <header className="sb-sheet-head">
               <div>
-                <span className="sb-sheet-kicker">{deptLabel(openDept)} · {t('sbSeatOf', { n: Math.min(seatNo, seatOf), total: seatOf })}</span>
+                <span className="sb-sheet-kicker">{deptLabel(openDept)} · {open.extra ? t('sbExtra') : t('sbSeatOf', { n: Math.min(seatNo, seatOf), total: seatOf })}</span>
                 <h3>{roleName(open.roleId)}</h3>
               </div>
               <button type="button" className="btn-icon" onClick={() => setOpen(null)} aria-label={t('close')}><X size={18} /></button>

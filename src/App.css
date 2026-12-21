@@ -5922,6 +5922,25 @@ html[dir="rtl"] .sb-role-name {
   color: var(--primary-strong);
 }
 
+.seat.is-extra {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--success) 50%, var(--border));
+}
+
+.seat.is-add-extra {
+  justify-content: center;
+  gap: 6px;
+  border: 1.5px dashed var(--border);
+  background: transparent;
+  color: var(--text-2, var(--text));
+  font-weight: 500;
+}
+
+.seat.is-add-extra:hover {
+  border-color: var(--primary);
+  color: var(--primary-strong);
+}
+
 .seat.is-empty:hover {
   background: var(--primary-soft);
   border-style: solid;

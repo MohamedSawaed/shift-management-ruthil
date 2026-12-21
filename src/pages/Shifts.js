@@ -216,13 +216,14 @@ export default function Shifts() {
     setResult(null);
   };
 
-  // Keep only seats of chosen departments, and no more than each role needs.
+  // Keep only seats of chosen departments and roles they need (extras included).
   const pruneSeats = useCallback((sts) => {
     const out = {};
     for (const d of activeDepts) {
       for (const r of roles) {
         const need = (d.requirements || {})[r.id] || 0;
-        const list = ((sts[d.id] || {})[r.id] || []).filter((id) => units.some((w) => w.id === id)).slice(0, need);
+        const list = ((sts[d.id] || {})[r.id] || []).filter((id) => units.some((w) => w.id === id));
+        if (need === 0) continue;
         if (list.length) (out[d.id] = out[d.id] || {})[r.id] = list;
       }
     }
